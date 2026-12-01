@@ -26,14 +26,20 @@ class CartController extends Controller
         $bundleItems = $bundle->items()->with('product')->get();
 
         foreach ($bundleItems as $it) {
-            if (!$it->product || !$it->product->is_active || $it->product->stock < $it->qty) {
+            if (! $it->product || ! $it->product->is_active || $it->product->stock < $it->qty) {
                 return back()->with('error', 'Paket tidak tersedia: stok kurang.');
             }
         }
 
         foreach ($bundleItems as $it) {
             $item = CartItem::firstOrNew(['user_id' => auth()->id(), 'product_id' => $it->product_id]);
-            $item->qty = min(($item->qty ?? 0) + $it->qty, $it->product->stock);
+            $newQuantity = ($item->qty ?? 0) + $it->qty;
+
+            if ($newQuantity > $it->product->stock) {
+                return back()->with('error', 'Paket tidak tersedia: stok kurang.');
+            }
+
+            $item->qty = $newQuantity;
             $item->save();
         }
 
@@ -48,8 +54,18 @@ class CartController extends Controller
         ]);
 
         $product = Product::where('is_active', true)->findOrFail($data['product_id']);
+        if ($product->stock < 1) {
+            return back()->with('error', 'Produk sedang habis.');
+        }
+
         $item = CartItem::firstOrNew(['user_id' => auth()->id(), 'product_id' => $product->id]);
-        $item->qty = min(($item->qty ?? 0) + $data['qty'], $product->stock);
+        $newQuantity = ($item->qty ?? 0) + $data['qty'];
+
+        if ($newQuantity > $product->stock) {
+            return back()->with('error', 'Jumlah melebihi stok yang tersedia.');
+        }
+
+        $item->qty = $newQuantity;
         $item->save();
 
         return back()->with('success', 'Produk masuk keranjang.');
@@ -59,7 +75,17 @@ class CartController extends Controller
     {
         abort_unless($item->user_id === auth()->id(), 403);
         $data = $request->validate(['qty' => 'required|integer|min:1']);
-        $item->update(['qty' => min($data['qty'], $item->product->stock)]);
+        $product = $item->product;
+
+        if (! $product->is_active || $product->stock < 1) {
+            return back()->with('error', 'Produk sedang tidak tersedia.');
+        }
+
+        if ($data['qty'] > $product->stock) {
+            return back()->with('error', 'Jumlah melebihi stok yang tersedia.');
+        }
+
+        $item->update(['qty' => $data['qty']]);
 
         return back()->with('success', 'Keranjang diperbarui.');
     }

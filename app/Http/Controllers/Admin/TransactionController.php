@@ -34,18 +34,27 @@ class TransactionController extends Controller
             'payment_status' => 'required|in:unpaid,paid',
         ]);
 
-        if ($transaksi->status === 'batal') {
-            return back()->with('error', 'Pesanan yang sudah dibatalkan tidak bisa diubah.');
-        }
+        $wasAlreadyCancelled = DB::transaction(function () use ($data, $transaksi): bool {
+            $order = Order::query()->lockForUpdate()->findOrFail($transaksi->id);
 
-        DB::transaction(function () use ($data, $transaksi) {
+            if ($order->status === 'batal') {
+                return true;
+            }
+
             if ($data['status'] === 'batal') {
-                foreach ($transaksi->items as $item) {
-                    Product::where('id', $item->product_id)->increment('stock', $item->qty);
+                foreach ($order->items as $item) {
+                    Product::query()->whereKey($item->product_id)->lockForUpdate()->firstOrFail()->increment('stock', $item->qty);
                 }
             }
-            $transaksi->update($data);
+
+            $order->update($data);
+
+            return false;
         });
+
+        if ($wasAlreadyCancelled) {
+            return back()->with('error', 'Pesanan yang sudah dibatalkan tidak bisa diubah.');
+        }
 
         return back()->with('success', 'Transaksi diperbarui.');
     }
